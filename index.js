@@ -1513,11 +1513,12 @@ function ffpEmailHead() {
     + '<img src="https://kxzyuofecmtymablnmak.supabase.co/storage/v1/object/public/site-images/ffp-logo-white.png" alt="Find Fit People" width="110" style="display:block;margin:0 auto;border:0;max-width:110px;height:auto;">'
     + '<div style="font-size:13px;font-weight:600;letter-spacing:.6px;color:#ffffff;margin-top:14px;">Your Active Lifestyle Community</div></td></tr>';
 }
-function brandEmail(kicker, bodyHtml) {
+function brandEmail(kicker, bodyHtml, heroUrl) {
   return ''
   +'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef2f6;"><tr><td align="center" style="padding:24px 16px;">'
   +'<table role="presentation" width="520" cellpadding="0" cellspacing="0" style="max-width:520px;width:100%;background:#ffffff;border-radius:6px;overflow:hidden;font-family:Montserrat,-apple-system,Segoe UI,Arial,sans-serif;">'
   + ffpEmailHead()
+  +(heroUrl?'<tr><td style="padding:0;line-height:0;"><img src="'+heroUrl+'" alt="" width="520" style="display:block;width:100%;max-width:520px;height:150px;object-fit:cover;border:0;"></td></tr>':'')
   +(kicker?'<tr><td style="padding:26px 30px 0;"><div style="font-size:12px;font-weight:800;color:#1980AD;letter-spacing:1.4px;text-transform:uppercase;">'+kicker+'</div></td></tr>':'')
   +'<tr><td style="padding:16px 30px 8px;font-size:14px;color:#33475b;line-height:1.7;">'+bodyHtml+'</td></tr>'
   +'<tr><td style="padding:18px 30px 26px;text-align:center;"><div style="border-top:1px solid #eef2f5;padding-top:20px;"><div style="font-weight:900;color:#1980AD;font-size:15px;">Find Fit People</div>'
@@ -1591,16 +1592,154 @@ async function sendBookingHostEmail(p) {
     subject: 'New booking — '+(p.member_name||'a member')+' – '+(p.label||'session'),
     html: brandEmail('New booking', body) });
 }
-// Member-facing booking email (cancellation / reschedule / credit returned), driven by the
-// notifications trigger -> member_notify_email_payload RPC.
+// ════════════════════════════════════════════════════════════════════════════
+// MEMBER NOTIFICATION EMAILS — one builder per REASON the email is sent.
+// The notifications row carries meta {kind, team, actor}; member_notify_email_payload
+// turns that into a community + actor block. No kind -> the plain fallback below,
+// which still deep-links to the notification's own link instead of always "bookings".
+// ════════════════════════════════════════════════════════════════════════════
+var FFP_APP = 'https://app.findfitpeople.com';
+function ffpLink(path) {
+  if (!path) return FFP_APP + '/passport';
+  if (/^https?:/i.test(path)) return path;
+  return FFP_APP + (path.charAt(0) === '/' ? '' : '/') + path;
+}
+function ffpH1(t) {
+  return '<div style="font-size:23px;font-weight:800;color:#0f2c47;margin:0 0 8px;letter-spacing:-0.4px;line-height:1.25;">' + t + '</div>';
+}
+function ffpP(t, mb) {
+  return '<p style="font-size:14px;color:#5b7186;line-height:1.65;margin:0 0 ' + (mb == null ? 18 : mb) + 'px;">' + t + '</p>';
+}
+function ffpCta(label, url) {
+  return '<table role="presentation" cellpadding="0" cellspacing="0" style="margin:2px 0 4px;"><tr>'
+    + '<td style="background:#FFCC00;border-radius:26px;">'
+    + '<a href="' + url + '" style="display:inline-block;padding:14px 30px;font-size:14px;font-weight:800;color:#0f2c47;text-decoration:none;">'
+    + escapeHtml(label) + '</a></td></tr></table>';
+}
+// A person: round photo, name, one line under it. Falls back to initials when there is no photo.
+function ffpPerson(photo, name, line) {
+  name = name || 'A member';
+  var cell = photo
+    ? '<img src="' + photo + '" alt="" width="56" height="56" style="display:block;width:56px;height:56px;object-fit:cover;border-radius:28px;border:0;">'
+    : '<div style="width:56px;height:56px;border-radius:28px;background:#1980AD;color:#ffffff;font-size:20px;font-weight:800;line-height:56px;text-align:center;">'
+      + escapeHtml(String(name).trim().charAt(0).toUpperCase() || 'F') + '</div>';
+  return '<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 20px;"><tr>'
+    + '<td width="56" valign="middle" style="padding:0 13px 0 0;">' + cell + '</td>'
+    + '<td valign="middle">'
+    + '<div style="font-size:16px;font-weight:800;color:#0f2c47;letter-spacing:-0.2px;">' + escapeHtml(name) + '</div>'
+    + (line ? '<div style="font-size:12.5px;color:#8196a6;margin-top:2px;">' + escapeHtml(line) + '</div>' : '')
+    + '</td></tr></table>';
+}
+// The community itself: rounded-square logo, name, and what it is in one line.
+function ffpCommunity(c) {
+  if (!c || !c.name) return '';
+  var bits = [];
+  if (c.sport) bits.push(c.sport);
+  if (c.city) bits.push(c.city);
+  if (c.members) bits.push(c.members + (Number(c.members) === 1 ? ' member' : ' members'));
+  var cell = c.logo
+    ? '<img src="' + c.logo + '" alt="" width="56" height="56" style="display:block;width:56px;height:56px;object-fit:cover;border-radius:16px;border:0;">'
+    : '<div style="width:56px;height:56px;border-radius:16px;background:#1980AD;color:#ffffff;font-size:20px;font-weight:800;line-height:56px;text-align:center;">'
+      + escapeHtml(String(c.name).trim().charAt(0).toUpperCase()) + '</div>';
+  return '<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 18px;"><tr>'
+    + '<td width="56" valign="middle" style="padding:0 13px 0 0;">' + cell + '</td>'
+    + '<td valign="middle">'
+    + '<div style="font-size:18px;font-weight:800;color:#0f2c47;letter-spacing:-0.3px;">' + escapeHtml(c.name) + '</div>'
+    + (bits.length ? '<div style="font-size:12.5px;color:#8196a6;margin-top:3px;">' + escapeHtml(bits.join(', ')) + '</div>' : '')
+    + '</td></tr></table>';
+}
+// Where to find it by hand, for anyone who does not tap the button. The nav is
+// the bottom tab "Connect", then the "Community" tile.
+function ffpWhere(extra) {
+  return '<p style="font-size:12.5px;color:#8196a6;line-height:1.6;margin:14px 0 0;">'
+    + 'In the FFP app, open <strong style="color:#44586a;">Connect</strong>, then <strong style="color:#44586a;">Community</strong>.'
+    + (extra ? ' ' + extra : '') + '</p>';
+}
+function ffpActorLine(a) {
+  if (!a) return '';
+  var bits = [];
+  if (a.city) bits.push(a.city);
+  if (a.since) bits.push('FFP member since ' + a.since);
+  return bits.join(', ');
+}
+// Fallback CTA label for the notifications that have no kind yet — never "Open your
+// bookings" for something that is not a booking.
+function ffpFallbackCta(title) {
+  var t = String(title || '').toLowerCase();
+  if (/booking|session|credit|appointment|confirmed/.test(t)) return 'Open your bookings';
+  if (/meet-?up/.test(t)) return 'Open the meet-up';
+  if (/partner|payout|listing|featured|form/.test(t)) return 'Open your dashboard';
+  return 'Open Find Fit People';
+}
+
+// An organiser invited this member into their community.
+function ffpEmailCommunityInvite(p) {
+  var c = p.community || {}, a = p.actor || {};
+  var who = a.name || c.organiser || 'An organiser';
+  var body = ffpH1(escapeHtml(who) + ' invited you to join')
+    + ffpCommunity(c)
+    + (c.description ? ffpP(escapeHtml(String(c.description).slice(0, 180))) : '')
+    + ffpPerson(a.photo, who, 'Organiser' + (a.city ? ', ' + a.city : ''))
+    + ffpCta('Join the community', ffpLink(p.link))
+    + ffpWhere('It will be waiting for you there.');
+  return { subject: who + ' invited you to join ' + (c.name || 'a community'),
+           html: brandEmail(escapeHtml(c.name || 'Community'), body, c.cover) };
+}
+
+// Someone asked to join a community this member organises.
+function ffpEmailCommunityRequest(p) {
+  var c = p.community || {}, a = p.actor || {};
+  var who = a.name || 'A member';
+  var body = ffpH1(escapeHtml(who) + ' asked to join')
+    // No actor means we only know "a member" - showing that twice is a double-up.
+    + (a.name ? ffpPerson(a.photo, who, ffpActorLine(a)) : '')
+    + ffpP('They are waiting on you to approve or decline, for <strong style="color:#0f2c47;">'
+           + escapeHtml(c.name || 'your community') + '</strong>.')
+    + ffpCta('Review the request', ffpLink(p.link))
+    + ffpWhere('Open your community and tap Requests.');
+  return { subject: who + ' asked to join ' + (c.name || 'your community'),
+           html: brandEmail(escapeHtml(c.name || 'Community'), body) };
+}
+
+// Their request was approved. Before this existed, no email was sent at all.
+function ffpEmailCommunityApproved(p) {
+  var c = p.community || {}, a = p.actor || {};
+  var who = a.name || c.organiser;
+  var body = ffpH1("You're in")
+    + ffpCommunity(c)
+    + ffpP((who ? '<strong style="color:#0f2c47;">' + escapeHtml(who) + '</strong> approved you. ' : '')
+           + 'You can see the sessions, posts and everyone else in there now.')
+    + (who ? ffpPerson(a.photo, who, 'Organiser' + (a.city ? ', ' + a.city : '')) : '')
+    + ffpCta('Open the community', ffpLink(p.link))
+    + ffpWhere('');
+  return { subject: "You're in — " + (c.name || 'your community'),
+           html: brandEmail(escapeHtml(c.name || 'Community'), body, c.cover) };
+}
+
+var FFP_NOTIFY_BUILDERS = {
+  community_invite: ffpEmailCommunityInvite,
+  community_request: ffpEmailCommunityRequest,
+  community_approved: ffpEmailCommunityApproved
+};
+
+// Driven by the notifications trigger -> member_notify_email_payload RPC.
 async function sendMemberNotifyEmail(p) {
   if (!p || !p.to_email) return;
-  var body = '<div style="font-size:23px;font-weight:800;color:#0f2c47;margin-bottom:6px;letter-spacing:-0.3px;">'+escapeHtml(p.title||'Update')+'</div>'
-   + '<p style="font-size:14px;color:#5b7186;line-height:1.6;margin:0 0 18px;">Hi '+escapeHtml(p.name||'there')+', '+escapeHtml(p.body||'')+'</p>'
-   + '<table role="presentation" cellpadding="0" cellspacing="0" style="margin:4px 0;"><tr><td style="background:#FFCC00;border-radius:10px;"><a href="https://app.findfitpeople.com/passport" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:800;color:#0f2c47;text-decoration:none;">Open your bookings</a></td></tr></table>';
-  await mailer.sendMail({ from: MAIL_FROM, to: p.to_email,
-    subject: (p.title||'Booking update'),
-    html: brandEmail(p.title||'Booking update', body) });
+  var built = null;
+  var builder = p.kind && FFP_NOTIFY_BUILDERS[p.kind];
+  if (builder) {
+    try { built = builder(p); }
+    catch (e) { console.error('[member notify] builder ' + p.kind + ':', e); built = null; }
+  }
+  if (!built) {
+    var title = p.title || 'Update';
+    var body = ffpH1(escapeHtml(title))
+      + ffpP('Hi ' + escapeHtml(p.name || 'there') + ', ' + escapeHtml(p.body || ''))
+      + ffpCta(ffpFallbackCta(title), ffpLink(p.link));
+    // No eyebrow on the fallback: it was the title repeated straight back at the reader.
+    built = { subject: title, html: brandEmail('', body) };
+  }
+  await mailer.sendMail({ from: MAIL_FROM, to: p.to_email, subject: built.subject, html: built.html });
 }
 async function sendPaymentFailedEmail(toEmail, name) {
   if (!toEmail) return;
