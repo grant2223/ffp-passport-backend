@@ -617,7 +617,7 @@ const app = express();
 //      sends one queued talent_push_outbox row to that member's app='talent' tokens ONLY, once, within a day of being
 //      queued. _talent_notify queues a row whenever the link is a talent link (/talent... or
 //      https://talent.findfitpeople.com...), so talent alerts never reach the member app. Same shape as scorer-outbox.
-const BACKEND_VERSION = 'v222';
+const BACKEND_VERSION = 'v223';
 // FFP Community Fund — a % of every paid Passport subscription invoice is ring-fenced to the member's
 // city fund (rolling up to country). v188: 5%. Recorded in community_fund_contributions on invoice.paid.
 const FFP_FUND_RATE = 0.05;
@@ -4844,10 +4844,14 @@ app.get('/api/places/suggest', async (req, res) => {
   const q = String(req.query.q || '').trim();
   if (q.length < 2) return res.json({ suggestions: [] });
   const lat = parseFloat(req.query.lat), lng = parseFloat(req.query.lng);
+  /* kind=area: towns, cities, suburbs and districts only, never venues or businesses.
+     Used where a place is somewhere people live (a community's area), not where they meet. */
+  const areaOnly = String(req.query.kind || '') === 'area';
   // 1) Google Places Autocomplete (New) — Google place_id resolved by /details (+cached, no re-bill).
   if (GKEY) {
     try {
       const body = { input: q };
+      if (areaOnly) body.includedPrimaryTypes = ['(regions)'];
       if (!isNaN(lat) && !isNaN(lng)) body.locationBias = { circle: { center: { latitude: lat, longitude: lng }, radius: 50000 } };
       const r = await fetch(GPLACES + '/places:autocomplete', {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': GKEY },
@@ -4870,6 +4874,7 @@ app.get('/api/places/suggest', async (req, res) => {
   // 2) Fallback: free OpenStreetMap (Photon), self-contained ph_ place_ids.
   try {
     let url = PHOTON + '/api/?q=' + encodeURIComponent(q) + '&limit=6&lang=en';
+    if (areaOnly) url += '&layer=city&layer=district&layer=locality';
     if (!isNaN(lat) && !isNaN(lng)) url += '&lat=' + lat + '&lon=' + lng;
     const r = await fetch(url, { headers: { 'User-Agent': GEO_UA }, signal: AbortSignal.timeout(8000) });
     if (!r.ok) return res.json({ suggestions: [] });
